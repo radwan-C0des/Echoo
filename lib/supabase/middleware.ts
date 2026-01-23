@@ -34,8 +34,8 @@ export async function updateSession(request: NextRequest) {
         data: { user },
     } = await supabase.auth.getUser();
 
-    // Auth routes (accessible only when NOT logged in)
-    const authRoutes = ['/signin', '/signup', '/forgot-password', '/verify-email'];
+    // Auth routes (accessible only when NOT logged in, except reset-password which needs session)
+    const authRoutes = ['/signin', '/signup', '/forgot-password', '/verify-email', '/reset-password'];
     const isAuthRoute = authRoutes.some((route) => request.nextUrl.pathname.startsWith(route));
 
     // Protected routes (require authentication)
@@ -50,8 +50,8 @@ export async function updateSession(request: NextRequest) {
         return NextResponse.redirect(url);
     }
 
-    if (user && isAuthRoute) {
-        // Logged in trying to access auth route -> redirect to chats
+    if (user && isAuthRoute && !request.nextUrl.pathname.startsWith('/reset-password')) {
+        // Logged in trying to access auth route (except reset-password) -> redirect to chats
         const url = request.nextUrl.clone();
         url.pathname = '/chats';
         return NextResponse.redirect(url);
