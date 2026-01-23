@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import {
     Box,
@@ -48,7 +48,7 @@ export default function ChatPage() {
     const router = useRouter();
     const params = useParams();
     const chatId = params.chatId as string;
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
     const messagesEndRef = useRef<HTMLDivElement>(null);
     const { actualMode, setMode } = useThemeMode();
 
@@ -360,19 +360,24 @@ export default function ChatPage() {
             return;
         }
 
+        const messagesToClear = [...messages];
+        // Optimistically clear the UI
+        setMessages([]);
+
         try {
             // Since we can't easily do bulk array updates with Supabase RPC or raw SQL here,
             // we update messages that are currently visible to the user.
-            const promises = messages.map(msg => {
+            const promises = messagesToClear.map(msg => {
                 const deletedFor = [...new Set([...(msg.deleted_for || []), currentUser.id])];
                 return supabase.from('messages').update({ deleted_for: deletedFor }).eq('id', msg.id);
             });
 
             await Promise.all(promises);
-            setMessages([]);
         } catch (err: any) {
             console.error('Error clearing chat:', err);
-            alert('Failed to clear chat');
+            // Revert on error if needed, but usually better to just log
+            alert('Failed to clear chat completely. Some messages may reappear.');
+            fetchChatData();
         } finally {
             setConfirmAction({ ...confirmAction, open: false });
             setMenuAnchor(null);
@@ -445,7 +450,11 @@ export default function ChatPage() {
                 {/* Messages */}
                 <Box sx={{ flexGrow: 1, overflow: 'auto', px: 3, py: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {messages
-                        .filter(msg => !searchQuery || (msg.content_text && msg.content_text.toLowerCase().includes(searchQuery.toLowerCase())))
+                        .filter(msg => {
+                            const isSearchMatch = !searchQuery || (msg.content_text && msg.content_text.toLowerCase().includes(searchQuery.toLowerCase()));
+                            const isNotDeletedForMe = !msg.deleted_for?.includes(currentUser?.id || '');
+                            return isSearchMatch && isNotDeletedForMe;
+                        })
                         .map((msg, index, filteredArr) => {
                             const showDate = index === 0 || new Date(msg.created_at).toDateString() !== new Date(filteredArr[index - 1].created_at).toDateString();
                             return (
