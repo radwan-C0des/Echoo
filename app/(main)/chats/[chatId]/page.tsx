@@ -104,7 +104,10 @@ export default function ChatPage() {
 
     const fetchChatData = useCallback(async () => {
         const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
+        if (!user) {
+            router.push('/signin');
+            return;
+        }
         const { data: userProfile } = await supabase.from('users').select('*').eq('id', user.id).single();
         if (userProfile) setCurrentUser(userProfile);
         const { data: chatData } = await supabase.from('chats').select('*').eq('id', chatId).single();

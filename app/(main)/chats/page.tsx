@@ -57,7 +57,10 @@ export default function ChatsPage() {
 
     const fetchChats = useCallback(async () => {
         const { data: { user } } = await supabase.auth.getUser();
-        if (!user) return;
+        if (!user) {
+            router.push('/signin');
+            return;
+        }
 
         const { data: profile } = await supabase.from('users').select('*').eq('id', user.id).single();
         if (profile) setCurrentUser(profile);

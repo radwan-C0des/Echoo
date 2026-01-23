@@ -91,7 +91,7 @@ export default function MessageBubble({
                     onContextMenu={handleContextMenu}
                 >
                     {/* Reply UI */}
-                    {message.reply_to && (
+                    {message.reply_to && message.reply_to.id && (
                         <Box
                             sx={{
                                 mb: 1,
