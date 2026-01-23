@@ -123,12 +123,14 @@ export default function ChatPage() {
 
         if (mError) console.error('Error fetching messages:', mError);
         if (messagesData) {
-            setMessages(messagesData);
-            markMessagesAsRead(messagesData, user.id);
+            // Filter out messages deleted for the current user
+            const visibleMessages = messagesData.filter(m => !m.deleted_for?.includes(user.id));
+            setMessages(visibleMessages);
+            markMessagesAsRead(visibleMessages, user.id);
         }
         await supabase.from('chat_participants').update({ last_read_at: new Date().toISOString() }).eq('chat_id', chatId).eq('user_id', user.id);
         setLoading(false);
-    }, [chatId, supabase, markMessagesAsRead]);
+    }, [chatId, supabase, markMessagesAsRead, router]);
 
     useEffect(() => {
         fetchChatData();
@@ -149,14 +151,23 @@ export default function ChatPage() {
                         .single();
 
                     if (newMessage && !error) {
-                        setMessages((prev) => {
-                            if (prev.some(m => m.id === newMessage.id)) return prev;
-                            return [...prev, newMessage];
-                        });
-                        if (currentUser) markMessagesAsRead([newMessage], currentUser.id);
+                        // Only add if not deleted for current user
+                        if (!newMessage.deleted_for?.includes(currentUser?.id || '')) {
+                            setMessages((prev) => {
+                                if (prev.some(m => m.id === newMessage.id)) return prev;
+                                return [...prev, newMessage];
+                            });
+                            if (currentUser) markMessagesAsRead([newMessage], currentUser.id);
+                        }
                     }
                 } else if (payload.eventType === 'UPDATE') {
-                    setMessages((prev) => prev.map(m => m.id === payload.new.id ? { ...m, ...payload.new } : m));
+                    const updatedMsg = payload.new as any;
+                    // If message was deleted for current user, remove it
+                    if (updatedMsg.deleted_for?.includes(currentUser?.id || '')) {
+                        setMessages((prev) => prev.filter(m => m.id !== updatedMsg.id));
+                    } else {
+                        setMessages((prev) => prev.map(m => m.id === updatedMsg.id ? { ...m, ...updatedMsg } : m));
+                    }
                 } else if (payload.eventType === 'DELETE') {
                     setMessages((prev) => prev.filter(m => m.id !== payload.old.id));
                 }
@@ -324,31 +335,48 @@ export default function ChatPage() {
 
     const handleDeleteChat = async () => {
         if (!currentUser) return;
-        const { error } = await supabase
-            .from('chat_participants')
-            .delete()
-            .eq('chat_id', chatId)
-            .eq('user_id', currentUser.id);
+        try {
+            const { error } = await supabase
+                .from('chat_participants')
+                .delete()
+                .eq('chat_id', chatId)
+                .eq('user_id', currentUser.id);
 
-        if (!error) {
-            router.push('/chats');
+            if (error) throw error;
+            router.replace('/chats');
+        } catch (err: any) {
+            console.error('Error deleting chat:', err);
+            alert('Failed to delete chat: ' + (err.message || 'Unknown error'));
+        } finally {
+            setConfirmAction({ ...confirmAction, open: false });
+            setMenuAnchor(null);
         }
-        setConfirmAction({ ...confirmAction, open: false });
-        setMenuAnchor(null);
     };
 
     const handleClearChat = async () => {
-        if (!currentUser) return;
-        const { error } = await supabase
-            .from('messages')
-            .update({ deleted_for: [...new Set([...(messages[0]?.deleted_for || []), currentUser.id])] })
-            .eq('chat_id', chatId);
-
-        if (!error) {
-            setMessages([]);
+        if (!currentUser || messages.length === 0) {
+            setConfirmAction({ ...confirmAction, open: false });
+            setMenuAnchor(null);
+            return;
         }
-        setConfirmAction({ ...confirmAction, open: false });
-        setMenuAnchor(null);
+
+        try {
+            // Since we can't easily do bulk array updates with Supabase RPC or raw SQL here,
+            // we update messages that are currently visible to the user.
+            const promises = messages.map(msg => {
+                const deletedFor = [...new Set([...(msg.deleted_for || []), currentUser.id])];
+                return supabase.from('messages').update({ deleted_for: deletedFor }).eq('id', msg.id);
+            });
+
+            await Promise.all(promises);
+            setMessages([]);
+        } catch (err: any) {
+            console.error('Error clearing chat:', err);
+            alert('Failed to clear chat');
+        } finally {
+            setConfirmAction({ ...confirmAction, open: false });
+            setMenuAnchor(null);
+        }
     };
 
     const handleLogout = async () => { await supabase.from('users').update({ is_online: false }).eq('id', currentUser?.id); await supabase.auth.signOut(); router.push('/signin'); };
