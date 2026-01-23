@@ -148,10 +148,12 @@ export default function ChatPage() {
             .on('postgres_changes', {
                 event: '*',
                 schema: 'public',
-                table: 'messages',
-                filter: `chat_id=eq.${chatId}`
+                table: 'messages'
             }, async (payload) => {
-                console.log('Real-time message change:', payload.eventType, (payload.new as any)?.id);
+                const newMsg = (payload.new as any);
+                if (newMsg && newMsg.chat_id !== chatId) return; // Filter in JS instead of Postgres
+
+                console.log('Real-time message match in this chat:', payload.eventType, newMsg?.id);
 
                 if (payload.eventType === 'INSERT') {
                     // Try to fetch full message details
@@ -213,11 +215,12 @@ export default function ChatPage() {
             .on('postgres_changes', {
                 event: '*',
                 schema: 'public',
-                table: 'typing_indicators',
-                filter: `chat_id=eq.${chatId}`
+                table: 'typing_indicators'
             }, (payload) => {
+                const indicator = payload.new as { user_id: string; chat_id: string; is_typing: boolean };
+                if (indicator.chat_id !== chatId) return; // Filter in JS
+
                 if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-                    const indicator = payload.new as { user_id: string; is_typing: boolean };
                     if (indicator.user_id !== currentUserRef.current?.id) {
                         if (indicator.is_typing) {
                             setTypingUsers((prev) => [...new Set([...prev, indicator.user_id])]);
