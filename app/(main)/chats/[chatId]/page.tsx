@@ -43,6 +43,7 @@ import {
     DialogContentText,
     DialogActions,
 } from '@mui/material';
+import { useRealtimeMessages } from '@/lib/hooks/useRealtimeMessages';
 
 export default function ChatPage() {
     const router = useRouter();
@@ -141,87 +142,62 @@ export default function ChatPage() {
         fetchChatData();
     }, [fetchChatData]);
 
+    // Real-time message handlers
+    const handleNewMessage = useCallback((message: MessageWithSender) => {
+        setMessages((prev) => {
+            if (prev.some(m => m.id === message.id)) return prev;
+            return [...prev, message];
+        });
+        // Auto-mark incoming messages as read
+        if (message.sender_id !== currentUser?.id && currentUser?.id) {
+            markMessagesAsRead([message], currentUser.id);
+        }
+    }, [currentUser?.id, markMessagesAsRead]);
+
+    const handleMessageUpdate = useCallback((message: MessageWithSender) => {
+        setMessages((prev) => prev.map(m => m.id === message.id ? message : m));
+    }, []);
+
+    const handleMessageDelete = useCallback((messageId: string) => {
+        setMessages((prev) => prev.filter(m => m.id !== messageId));
+    }, []);
+
+    const handleStatusUpdate = useCallback((messageId: string, newStatus: any) => {
+        setMessages((prev) => prev.map(m => {
+            if (m.id === messageId) {
+                const existingStatus = m.status || [];
+                const updatedStatus = [...existingStatus.filter(s => s.user_id !== newStatus.user_id), newStatus];
+                return { ...m, status: updatedStatus };
+            }
+            return m;
+        }));
+    }, []);
+
+    // Use the real-time messages hook
+    useRealtimeMessages({
+        chatId,
+        supabase,
+        onNewMessage: handleNewMessage,
+        onMessageUpdate: handleMessageUpdate,
+        onMessageDelete: handleMessageDelete,
+        onStatusUpdate: handleStatusUpdate,
+        currentUserId: currentUser?.id
+    });
+
+    // Handle typing indicators
     useEffect(() => {
-        console.log('Initializing real-time subscription for chat:', chatId);
-
-        const channel = supabase.channel(`chat-${chatId}`)
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'messages'
-            }, async (payload) => {
-                const newMsg = (payload.new as any);
-                if (newMsg && newMsg.chat_id !== chatId) return; // Filter in JS instead of Postgres
-
-                console.log('Real-time message match in this chat:', payload.eventType, newMsg?.id);
-
-                if (payload.eventType === 'INSERT') {
-                    // Try to fetch full message details
-                    try {
-                        const { data: newMessage, error } = await supabase
-                            .from('messages')
-                            .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
-                            .eq('id', (payload.new as any).id)
-                            .single();
-
-                        if (newMessage && !error) {
-                            const currentUserId = currentUserRef.current?.id;
-                            if (!newMessage.deleted_for?.includes(currentUserId || '')) {
-                                setMessages((prev) => {
-                                    if (prev.some(m => m.id === newMessage.id)) return prev;
-                                    return [...prev, newMessage];
-                                });
-                                if (currentUserId) markMessagesAsRead([newMessage], currentUserId);
-                            }
-                        } else {
-                            // Fallback: If fetch fails, at least show the basic data from payload
-                            setMessages((prev) => {
-                                if (prev.some(m => m.id === payload.new.id)) return prev;
-                                return [...prev, payload.new as MessageWithSender];
-                            });
-                        }
-                    } catch (e) {
-                        console.error('Error fetching message details:', e);
-                    }
-                } else if (payload.eventType === 'UPDATE') {
-                    const updatedMsg = payload.new as any;
-                    const currentUserId = currentUserRef.current?.id;
-                    if (updatedMsg.deleted_for?.includes(currentUserId || '')) {
-                        setMessages((prev) => prev.filter(m => m.id !== updatedMsg.id));
-                    } else {
-                        setMessages((prev) => prev.map(m => m.id === updatedMsg.id ? { ...m, ...updatedMsg } : m));
-                    }
-                } else if (payload.eventType === 'DELETE') {
-                    setMessages((prev) => prev.filter(m => m.id !== payload.old.id));
-                }
-            })
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'message_status',
-            }, (payload) => {
-                const status = payload.new as { message_id: string };
-                setMessages((prev) => prev.map(m => {
-                    if (m.id === status.message_id) {
-                        const existingStatus = m.status || [];
-                        const updatedStatus = payload.eventType === 'INSERT' || payload.eventType === 'UPDATE'
-                            ? [...existingStatus.filter(s => s.user_id !== (payload.new as any).user_id), payload.new as any]
-                            : existingStatus.filter(s => s.id !== payload.old.id);
-                        return { ...m, status: updatedStatus };
-                    }
-                    return m;
-                }));
-            })
-            .on('postgres_changes', {
-                event: '*',
-                schema: 'public',
-                table: 'typing_indicators'
-            }, (payload) => {
-                const indicator = payload.new as { user_id: string; chat_id: string; is_typing: boolean };
-                if (indicator.chat_id !== chatId) return; // Filter in JS
-
-                if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-                    if (indicator.user_id !== currentUserRef.current?.id) {
+        const channel = supabase.channel(`chat:${chatId}:typing`)
+            .on(
+                'postgres_changes',
+                {
+                    event: '*',
+                    schema: 'public',
+                    table: 'typing_indicators',
+                    filter: `chat_id=eq.${chatId}`
+                },
+                (payload) => {
+                    const indicator = payload.new as { user_id: string; is_typing: boolean };
+                    if (indicator.user_id !== currentUser?.id) {
                         if (indicator.is_typing) {
                             setTypingUsers((prev) => [...new Set([...prev, indicator.user_id])]);
                         } else {
@@ -229,22 +205,13 @@ export default function ChatPage() {
                         }
                     }
                 }
-            })
-            .subscribe((status, err) => {
-                if (status === 'SUBSCRIBED') {
-                    console.log('Successfully subscribed to real-time chat updates');
-                } else if (status === 'CHANNEL_ERROR') {
-                    console.error('Real-time subscription error:', err);
-                } else {
-                    console.log('Real-time subscription status:', status);
-                }
-            });
+            )
+            .subscribe();
 
         return () => {
-            console.log('Cleaning up real-time subscription for chat:', chatId);
             supabase.removeChannel(channel);
         };
-    }, [chatId, supabase, markMessagesAsRead]);
+    }, [chatId, supabase, currentUser?.id]);
 
     useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 

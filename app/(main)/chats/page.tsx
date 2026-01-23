@@ -26,6 +26,7 @@ import type { ChatWithParticipants, User } from '@/types/database';
 import { useThemeMode } from '@/theme/ThemeRegistry';
 import Logo from '@/components/ui/Logo';
 import { useLayoutContext } from '@/context/LayoutContext';
+import { useRealtimeChatList } from '@/lib/hooks/useRealtimeChatList';
 
 export default function ChatsPage() {
     const router = useRouter();
@@ -94,27 +95,19 @@ export default function ChatsPage() {
     useEffect(() => {
         fetchChats();
 
-        console.log('Initializing chat list real-time sync...');
-        const channel = supabase.channel('chats-list-sync')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, (payload) => {
-                console.log('Message change detected in list:', payload.eventType);
-                fetchChats();
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'chats' }, () => {
-                fetchChats();
-            })
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_participants' }, () => {
-                fetchChats();
-            })
-            .subscribe((status) => {
-                console.log('Chat list sync status:', status);
-            });
+        // Use the new optimized real-time hook
+        const unsubscribe = useRealtimeChatList({
+            supabase,
+            currentUserId: currentUser?.id,
+            onChatUpdate: fetchChats
+        });
 
         return () => {
-            console.log('Cleaning up chat list sync');
-            supabase.removeChannel(channel);
+            if (typeof unsubscribe === 'object') {
+                // cleanup
+            }
         };
-    }, [fetchChats, supabase]);
+    }, [fetchChats, supabase, currentUser?.id]);
 
     useEffect(() => {
         let filtered = [...chats];
