@@ -9,7 +9,6 @@ interface UseRealtimeMessagesProps {
     onMessageUpdate: (message: MessageWithSender) => void;
     onMessageDelete: (messageId: string) => void;
     onStatusUpdate: (messageId: string, newStatus: Record<string, unknown>) => void;
-    currentUserId?: string;
 }
 
 export function useRealtimeMessages({
@@ -18,22 +17,26 @@ export function useRealtimeMessages({
     onNewMessage,
     onMessageUpdate,
     onMessageDelete,
-    onStatusUpdate,
-    currentUserId
+    onStatusUpdate
 }: UseRealtimeMessagesProps) {
     const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+    const callbacksRef = useRef({ onNewMessage, onMessageUpdate, onMessageDelete, onStatusUpdate });
+
+    // Update callbacks ref when they change
+    useEffect(() => {
+        callbacksRef.current = { onNewMessage, onMessageUpdate, onMessageDelete, onStatusUpdate };
+    }, [onNewMessage, onMessageUpdate, onMessageDelete, onStatusUpdate]);
 
     useEffect(() => {
-        if (!chatId) return;
+        if (!chatId) {
+            console.warn('useRealtimeMessages: chatId is missing');
+            return;
+        }
 
-        // Create a unique channel for this chat
-        const channel = supabase.channel(`chat:${chatId}`, {
-            config: {
-                broadcast: { self: true },
-                presence: { key: currentUserId || '' }
-            }
-        });
+        console.log(`Setting up real-time for chat ${chatId}`);
 
+        // Create channel for this chat
+        const channel = supabase.channel(`chat:${chatId}`);
         channelRef.current = channel;
 
         // Listen for message inserts (new messages)
@@ -46,24 +49,31 @@ export function useRealtimeMessages({
                 filter: `chat_id=eq.${chatId}`
             },
             async (payload) => {
+                console.log('INSERT event received:', payload);
                 try {
-                    // Fetch the full message with all relations
+                    const messageId = (payload.new as Record<string, unknown>).id;
                     const { data: newMessage, error } = await supabase
                         .from('messages')
                         .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
-                        .eq('id', (payload.new as Record<string, unknown>).id)
+                        .eq('id', messageId)
                         .single();
 
-                    if (newMessage && !error) {
-                        onNewMessage(newMessage as MessageWithSender);
+                    if (error) {
+                        console.error('Error fetching new message:', error);
+                        return;
+                    }
+
+                    if (newMessage) {
+                        console.log('New message fetched and calling onNewMessage:', newMessage);
+                        callbacksRef.current.onNewMessage(newMessage as MessageWithSender);
                     }
                 } catch (e) {
-                    console.error('Error fetching new message details:', e);
+                    console.error('Error in INSERT handler:', e);
                 }
             }
         );
 
-        // Listen for message updates (edits, deletes for specific users)
+        // Listen for message updates
         channel.on(
             'postgres_changes',
             {
@@ -73,23 +83,31 @@ export function useRealtimeMessages({
                 filter: `chat_id=eq.${chatId}`
             },
             async (payload) => {
+                console.log('UPDATE event received:', payload);
                 try {
+                    const messageId = (payload.new as Record<string, unknown>).id;
                     const { data: updatedMessage, error } = await supabase
                         .from('messages')
                         .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
-                        .eq('id', (payload.new as Record<string, unknown>).id)
+                        .eq('id', messageId)
                         .single();
 
-                    if (updatedMessage && !error) {
-                        onMessageUpdate(updatedMessage as MessageWithSender);
+                    if (error) {
+                        console.error('Error fetching updated message:', error);
+                        return;
+                    }
+
+                    if (updatedMessage) {
+                        console.log('Updated message fetched:', updatedMessage);
+                        callbacksRef.current.onMessageUpdate(updatedMessage as MessageWithSender);
                     }
                 } catch (e) {
-                    console.error('Error fetching updated message details:', e);
+                    console.error('Error in UPDATE handler:', e);
                 }
             }
         );
 
-        // Listen for message status changes (read/delivered)
+        // Listen for message status changes
         channel.on(
             'postgres_changes',
             {
@@ -98,28 +116,32 @@ export function useRealtimeMessages({
                 table: 'message_status'
             },
             (payload) => {
+                console.log('message_status event received:', payload);
                 const messageId = (payload.new as Record<string, unknown>)?.message_id || (payload.old as Record<string, unknown>)?.message_id;
                 if (messageId) {
-                    onStatusUpdate(messageId as string, payload.new as Record<string, unknown>);
+                    callbacksRef.current.onStatusUpdate(messageId as string, payload.new as Record<string, unknown>);
                 }
             }
         );
 
-        // Subscribe to channel
+        // Subscribe and handle status
         channel.subscribe((status) => {
+            console.log(`Channel status for chat ${chatId}:`, status);
             if (status === 'SUBSCRIBED') {
                 console.log(`✓ Real-time subscribed to chat ${chatId}`);
             } else if (status === 'CHANNEL_ERROR') {
-                console.error('Real-time channel error:', status);
+                console.error(`✗ Real-time channel error for chat ${chatId}`);
+            } else if (status === 'CLOSED') {
+                console.log(`Channel closed for chat ${chatId}`);
             }
         });
 
         // Cleanup
         return () => {
+            console.log(`Cleaning up real-time for chat ${chatId}`);
             if (channelRef.current) {
                 supabase.removeChannel(channelRef.current);
-                console.log(`✗ Real-time unsubscribed from chat ${chatId}`);
             }
         };
-    }, [chatId, supabase, onNewMessage, onMessageUpdate, onMessageDelete, onStatusUpdate, currentUserId]);
+    }, [chatId, supabase]);
 }

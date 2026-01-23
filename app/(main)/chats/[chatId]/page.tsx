@@ -180,8 +180,7 @@ export default function ChatPage() {
         onNewMessage: handleNewMessage,
         onMessageUpdate: handleMessageUpdate,
         onMessageDelete: handleMessageDelete,
-        onStatusUpdate: handleStatusUpdate,
-        currentUserId: currentUser?.id
+        onStatusUpdate: handleStatusUpdate
     });
 
     // Handle typing indicators
