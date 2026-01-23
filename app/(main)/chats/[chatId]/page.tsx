@@ -64,6 +64,11 @@ export default function ChatPage() {
     const [confirmAction, setConfirmAction] = useState<{ type: 'block' | 'delete' | 'clear' | 'mute'; open: boolean }>({ type: 'delete', open: false });
     const [replyingTo, setReplyingTo] = useState<MessageWithSender | null>(null);
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const currentUserRef = useRef<User | null>(null);
+
+    useEffect(() => {
+        currentUserRef.current = currentUser;
+    }, [currentUser]);
 
     const isDark = actualMode === 'dark';
     const colors = {
@@ -134,8 +139,11 @@ export default function ChatPage() {
 
     useEffect(() => {
         fetchChatData();
+    }, [fetchChatData]);
 
-        // Subscribe to new messages
+    useEffect(() => {
+        console.log('Initializing real-time subscription for chat:', chatId);
+
         const channel = supabase.channel(`chat-${chatId}`)
             .on('postgres_changes', {
                 event: '*',
@@ -143,27 +151,40 @@ export default function ChatPage() {
                 table: 'messages',
                 filter: `chat_id=eq.${chatId}`
             }, async (payload) => {
-                if (payload.eventType === 'INSERT') {
-                    const { data: newMessage, error } = await supabase
-                        .from('messages')
-                        .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
-                        .eq('id', payload.new.id)
-                        .single();
+                console.log('Real-time message change:', payload.eventType, (payload.new as any)?.id);
 
-                    if (newMessage && !error) {
-                        // Only add if not deleted for current user
-                        if (!newMessage.deleted_for?.includes(currentUser?.id || '')) {
+                if (payload.eventType === 'INSERT') {
+                    // Try to fetch full message details
+                    try {
+                        const { data: newMessage, error } = await supabase
+                            .from('messages')
+                            .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
+                            .eq('id', (payload.new as any).id)
+                            .single();
+
+                        if (newMessage && !error) {
+                            const currentUserId = currentUserRef.current?.id;
+                            if (!newMessage.deleted_for?.includes(currentUserId || '')) {
+                                setMessages((prev) => {
+                                    if (prev.some(m => m.id === newMessage.id)) return prev;
+                                    return [...prev, newMessage];
+                                });
+                                if (currentUserId) markMessagesAsRead([newMessage], currentUserId);
+                            }
+                        } else {
+                            // Fallback: If fetch fails, at least show the basic data from payload
                             setMessages((prev) => {
-                                if (prev.some(m => m.id === newMessage.id)) return prev;
-                                return [...prev, newMessage];
+                                if (prev.some(m => m.id === payload.new.id)) return prev;
+                                return [...prev, payload.new as MessageWithSender];
                             });
-                            if (currentUser) markMessagesAsRead([newMessage], currentUser.id);
                         }
+                    } catch (e) {
+                        console.error('Error fetching message details:', e);
                     }
                 } else if (payload.eventType === 'UPDATE') {
                     const updatedMsg = payload.new as any;
-                    // If message was deleted for current user, remove it
-                    if (updatedMsg.deleted_for?.includes(currentUser?.id || '')) {
+                    const currentUserId = currentUserRef.current?.id;
+                    if (updatedMsg.deleted_for?.includes(currentUserId || '')) {
                         setMessages((prev) => prev.filter(m => m.id !== updatedMsg.id));
                     } else {
                         setMessages((prev) => prev.map(m => m.id === updatedMsg.id ? { ...m, ...updatedMsg } : m));
@@ -197,7 +218,7 @@ export default function ChatPage() {
             }, (payload) => {
                 if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
                     const indicator = payload.new as { user_id: string; is_typing: boolean };
-                    if (indicator.user_id !== currentUser?.id) {
+                    if (indicator.user_id !== currentUserRef.current?.id) {
                         if (indicator.is_typing) {
                             setTypingUsers((prev) => [...new Set([...prev, indicator.user_id])]);
                         } else {
@@ -206,16 +227,21 @@ export default function ChatPage() {
                     }
                 }
             })
-            .subscribe((status) => {
+            .subscribe((status, err) => {
                 if (status === 'SUBSCRIBED') {
                     console.log('Successfully subscribed to real-time chat updates');
+                } else if (status === 'CHANNEL_ERROR') {
+                    console.error('Real-time subscription error:', err);
+                } else {
+                    console.log('Real-time subscription status:', status);
                 }
             });
 
         return () => {
+            console.log('Cleaning up real-time subscription for chat:', chatId);
             supabase.removeChannel(channel);
         };
-    }, [chatId, currentUser?.id, fetchChatData, supabase]);
+    }, [chatId, supabase, markMessagesAsRead]);
 
     useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
 

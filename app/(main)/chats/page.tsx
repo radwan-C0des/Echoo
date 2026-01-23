@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import {
     Box,
@@ -30,7 +30,7 @@ import { useLayoutContext } from '@/context/LayoutContext';
 export default function ChatsPage() {
     const router = useRouter();
     const pathname = usePathname();
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
     const { actualMode, setMode } = useThemeMode();
 
     const [chats, setChats] = useState<ChatWithParticipants[]>([]);
