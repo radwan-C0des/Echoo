@@ -15,6 +15,7 @@ import {
     TextField,
     InputAdornment,
     Tooltip,
+    Button,
 } from '@mui/material';
 import {
     ArrowBack,
@@ -27,14 +28,21 @@ import {
     Group,
     Send,
     AttachFile,
-    EmojiEmotions,
     Chat,
+    Close,
 } from '@mui/icons-material';
 import { createClient } from '@/lib/supabase/client';
 import MessageBubble from '@/components/chat/MessageBubble';
 import MessageInput from '@/components/chat/MessageInput';
 import type { User, Chat as ChatType, MessageWithSender, ChatParticipant } from '@/types/database';
 import { useThemeMode } from '@/theme/ThemeRegistry';
+import {
+    Dialog,
+    DialogTitle,
+    DialogContent,
+    DialogContentText,
+    DialogActions,
+} from '@mui/material';
 
 export default function ChatPage() {
     const router = useRouter();
@@ -51,6 +59,9 @@ export default function ChatPage() {
     const [loading, setLoading] = useState(true);
     const [typingUsers, setTypingUsers] = useState<string[]>([]);
     const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
+    const [isSearching, setIsSearching] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
+    const [confirmAction, setConfirmAction] = useState<{ type: 'block' | 'delete' | 'clear' | 'mute'; open: boolean }>({ type: 'delete', open: false });
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
     const isDark = actualMode === 'dark';
@@ -207,26 +218,74 @@ export default function ChatPage() {
 
     const handleTyping = async (isTyping: boolean) => {
         if (!currentUser) return;
-
-        // Throttling: prevent spamming the server
         const now = Date.now();
-        if (isTyping && now - lastTypingTimeRef.current < 2000) return; // Wait 2s between updates
-
+        if (isTyping && now - lastTypingTimeRef.current < 2000) return;
         if (isTyping) lastTypingTimeRef.current = now;
         else lastTypingTimeRef.current = 0;
-
-        // Use 'ignore' option effectively by catching the specific error
         const { error } = await supabase.from('typing_indicators').upsert({
             chat_id: chatId,
             user_id: currentUser.id,
             is_typing: isTyping,
             updated_at: new Date().toISOString()
         }, { onConflict: 'chat_id,user_id' });
+        if (error && error.code !== '409') console.error('Typing indicator error:', error);
+    };
 
-        // Benign error suppression: 409 means "simultaneous update", which is fine for typing status
-        if (error && error.code !== '409') {
-            console.error('Typing indicator error:', error);
+    const handleMute = async () => {
+        if (!currentUser) return;
+        const currentParticipant = participants.find(p => p.user_id === currentUser.id);
+        const { error } = await supabase
+            .from('chat_participants')
+            .update({ is_muted: !currentParticipant?.is_muted })
+            .eq('chat_id', chatId)
+            .eq('user_id', currentUser.id);
+
+        if (!error) {
+            setParticipants(prev => prev.map(p => p.user_id === currentUser.id ? { ...p, is_muted: !p.is_muted } : p));
         }
+        setMenuAnchor(null);
+    };
+
+    const handleBlock = async () => {
+        if (!currentUser || !otherUser) return;
+        const { error } = await supabase.from('blocked_users').insert({
+            blocker_id: currentUser.id,
+            blocked_id: otherUser.id
+        });
+        if (!error) {
+            alert(`${otherUser.full_name} has been blocked`);
+        }
+        setConfirmAction({ ...confirmAction, open: false });
+        setMenuAnchor(null);
+    };
+
+    const handleDeleteChat = async () => {
+        if (!currentUser) return;
+        const { error } = await supabase
+            .from('chat_participants')
+            .delete()
+            .eq('chat_id', chatId)
+            .eq('user_id', currentUser.id);
+
+        if (!error) {
+            router.push('/chats');
+        }
+        setConfirmAction({ ...confirmAction, open: false });
+        setMenuAnchor(null);
+    };
+
+    const handleClearChat = async () => {
+        if (!currentUser) return;
+        const { error } = await supabase
+            .from('messages')
+            .update({ deleted_for: [...new Set([...(messages[0]?.deleted_for || []), currentUser.id])] })
+            .eq('chat_id', chatId);
+
+        if (!error) {
+            setMessages([]);
+        }
+        setConfirmAction({ ...confirmAction, open: false });
+        setMenuAnchor(null);
     };
 
     const handleLogout = async () => { await supabase.from('users').update({ is_online: false }).eq('id', currentUser?.id); await supabase.auth.signOut(); router.push('/signin'); };
@@ -243,41 +302,74 @@ export default function ChatPage() {
                 {/* Header */}
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, px: 2, py: 1.5, bgcolor: colors.cardBg, borderBottom: `1px solid ${colors.border}` }}>
                     <IconButton onClick={() => router.push('/chats')} sx={{ ...iconBtnStyle, width: 40, height: 40, color: colors.text }}><ArrowBack /></IconButton>
-                    <Avatar src={avatarUrl || undefined} sx={{ width: 44, height: 44, cursor: 'pointer', bgcolor: '#00A884' }} onClick={() => router.push(chat?.is_group ? `/chats/${chatId}/info` : `/profile/${otherUser?.id}`)}>
-                        {chat?.is_group ? <Group /> : (displayName || 'U').charAt(0)}
-                    </Avatar>
-                    <Box sx={{ flexGrow: 1 }}>
-                        <Typography variant="subtitle1" fontWeight={600} sx={{ color: colors.text }}>{displayName}</Typography>
-                        <Typography variant="caption" sx={{ color: otherUser?.is_online ? '#22c55e' : colors.textSecondary }}>{statusText}</Typography>
-                    </Box>
-                    <IconButton sx={{ ...iconBtnStyle, width: 40, height: 40, color: colors.textSecondary }}><Search /></IconButton>
+
+                    {!isSearching ? (
+                        <>
+                            <Avatar src={avatarUrl || undefined} sx={{ width: 44, height: 44, cursor: 'pointer', bgcolor: '#00A884' }} onClick={() => router.push(chat?.is_group ? `/chats/${chatId}/info` : `/profile/${otherUser?.id}`)}>
+                                {chat?.is_group ? <Group /> : (displayName || 'U').charAt(0)}
+                            </Avatar>
+                            <Box sx={{ flexGrow: 1 }}>
+                                <Typography variant="subtitle1" fontWeight={600} sx={{ color: colors.text }}>{displayName}</Typography>
+                                <Typography variant="caption" sx={{ color: otherUser?.is_online ? '#22c55e' : colors.textSecondary }}>{statusText}</Typography>
+                            </Box>
+                            <IconButton onClick={() => setIsSearching(true)} sx={{ ...iconBtnStyle, width: 40, height: 40, color: colors.textSecondary }}><Search /></IconButton>
+                        </>
+                    ) : (
+                        <Box sx={{ flexGrow: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <TextField
+                                fullWidth
+                                autoFocus
+                                size="small"
+                                placeholder="Search messages..."
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                sx={{ '& .MuiOutlinedInput-root': { bgcolor: colors.inputBg, borderRadius: 2 } }}
+                                InputProps={{
+                                    startAdornment: (
+                                        <InputAdornment position="start">
+                                            <Search sx={{ color: colors.textSecondary }} />
+                                        </InputAdornment>
+                                    ),
+                                    endAdornment: (
+                                        <InputAdornment position="end">
+                                            <IconButton size="small" onClick={() => { setIsSearching(false); setSearchQuery(''); }}><Close sx={{ fontSize: 20 }} /></IconButton>
+                                        </InputAdornment>
+                                    )
+                                }}
+                            />
+                        </Box>
+                    )}
+
                     <IconButton onClick={(e) => setMenuAnchor(e.currentTarget)} sx={{ ...iconBtnStyle, width: 40, height: 40, color: colors.textSecondary }}><MoreVert /></IconButton>
                     <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
-                        <MenuItem onClick={() => { setMenuAnchor(null); router.push(`/profile/${otherUser?.id}`); }}><ListItemIcon><PersonOutline /></ListItemIcon>View Profile</MenuItem>
-                        <MenuItem><ListItemIcon><VolumeOff /></ListItemIcon>Mute</MenuItem>
+                        <MenuItem onClick={() => { setMenuAnchor(null); router.push(chat?.is_group ? `/chats/${chatId}/info` : `/profile/${otherUser?.id}`); }}><ListItemIcon><PersonOutline /></ListItemIcon>View Profile</MenuItem>
+                        <MenuItem onClick={handleMute}><ListItemIcon><VolumeOff /></ListItemIcon>{participants.find(p => p.user_id === currentUser?.id)?.is_muted ? 'Unmute' : 'Mute'}</MenuItem>
                         <Divider />
-                        <MenuItem sx={{ color: 'error.main' }}><ListItemIcon><Delete color="error" /></ListItemIcon>Delete Chat</MenuItem>
-                        {!chat?.is_group && <MenuItem sx={{ color: 'error.main' }}><ListItemIcon><Block color="error" /></ListItemIcon>Block</MenuItem>}
+                        <MenuItem onClick={() => setConfirmAction({ type: 'clear', open: true })}><ListItemIcon><Delete /></ListItemIcon>Clear Chat</MenuItem>
+                        <MenuItem onClick={() => setConfirmAction({ type: 'delete', open: true })} sx={{ color: 'error.main' }}><ListItemIcon><Delete color="error" /></ListItemIcon>Delete Chat</MenuItem>
+                        {!chat?.is_group && <MenuItem onClick={() => setConfirmAction({ type: 'block', open: true })} sx={{ color: 'error.main' }}><ListItemIcon><Block color="error" /></ListItemIcon>Block</MenuItem>}
                     </Menu>
                 </Box>
 
                 {/* Messages */}
                 <Box sx={{ flexGrow: 1, overflow: 'auto', px: 3, py: 2, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                    {messages.map((msg, index) => {
-                        const showDate = index === 0 || new Date(msg.created_at).toDateString() !== new Date(messages[index - 1].created_at).toDateString();
-                        return (
-                            <Box key={msg.id}>
-                                {showDate && (
-                                    <Box sx={{ display: 'flex', justifyContent: 'center', my: 2 }}>
-                                        <Typography variant="caption" sx={{ bgcolor: colors.cardBg, px: 3, py: 0.75, borderRadius: 3, color: colors.textSecondary, boxShadow: isDark ? '0 2px 8px rgba(0,0,0,0.2)' : '0 2px 8px rgba(0,0,0,0.08)' }}>
-                                            {new Date(msg.created_at).toDateString() === new Date().toDateString() ? 'TODAY' : new Date(msg.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase()}
-                                        </Typography>
-                                    </Box>
-                                )}
-                                <MessageBubble message={msg} isOwn={msg.sender_id === currentUser?.id} showSenderName={chat?.is_group && msg.sender_id !== currentUser?.id} />
-                            </Box>
-                        );
-                    })}
+                    {messages
+                        .filter(msg => !searchQuery || (msg.content_text && msg.content_text.toLowerCase().includes(searchQuery.toLowerCase())))
+                        .map((msg, index, filteredArr) => {
+                            const showDate = index === 0 || new Date(msg.created_at).toDateString() !== new Date(filteredArr[index - 1].created_at).toDateString();
+                            return (
+                                <Box key={msg.id}>
+                                    {showDate && (
+                                        <Box sx={{ display: 'flex', justifyContent: 'center', my: 2 }}>
+                                            <Typography variant="caption" sx={{ bgcolor: colors.cardBg, px: 3, py: 0.75, borderRadius: 3, color: colors.textSecondary, boxShadow: isDark ? '0 2px 8px rgba(0,0,0,0.2)' : '0 2px 8px rgba(0,0,0,0.08)' }}>
+                                                {new Date(msg.created_at).toDateString() === new Date().toDateString() ? 'TODAY' : new Date(msg.created_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }).toUpperCase()}
+                                            </Typography>
+                                        </Box>
+                                    )}
+                                    <MessageBubble message={msg} isOwn={msg.sender_id === currentUser?.id} showSenderName={chat?.is_group && msg.sender_id !== currentUser?.id} searchQuery={searchQuery} />
+                                </Box>
+                            );
+                        })}
                     <div ref={messagesEndRef} />
                 </Box>
 
@@ -287,6 +379,33 @@ export default function ChatPage() {
                 {/* Input */}
                 <MessageInput onSend={handleSendMessage} onTyping={handleTyping} />
             </Box>
+
+            {/* Confirmation Dialog */}
+            <Dialog open={confirmAction.open} onClose={() => setConfirmAction({ ...confirmAction, open: false })}>
+                <DialogTitle sx={{ fontWeight: 600 }}>
+                    {confirmAction.type === 'delete' ? 'Delete Chat?' : confirmAction.type === 'block' ? 'Block User?' : 'Clear Chat?'}
+                </DialogTitle>
+                <DialogContent>
+                    <DialogContentText>
+                        {confirmAction.type === 'delete'
+                            ? 'Are you sure you want to delete this chat? This action cannot be undone.'
+                            : confirmAction.type === 'block'
+                                ? `Are you sure you want to block ${otherUser?.full_name}? you won't be able to send or receive messages from them.`
+                                : 'Are you sure you want to clear all messages in this chat?'}
+                    </DialogContentText>
+                </DialogContent>
+                <DialogActions sx={{ p: 2 }}>
+                    <Button onClick={() => setConfirmAction({ ...confirmAction, open: false })} sx={{ color: colors.textSecondary }}>Cancel</Button>
+                    <Button
+                        onClick={confirmAction.type === 'delete' ? handleDeleteChat : confirmAction.type === 'block' ? handleBlock : handleClearChat}
+                        color="error"
+                        variant="contained"
+                        sx={{ borderRadius: 2 }}
+                    >
+                        {confirmAction.type === 'delete' ? 'Delete' : confirmAction.type === 'block' ? 'Block' : 'Clear'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
         </Box>
     );
 }

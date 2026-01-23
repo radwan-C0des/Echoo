@@ -10,9 +10,10 @@ interface MessageBubbleProps {
     message: MessageWithSender;
     isOwn: boolean;
     showSenderName?: boolean;
+    searchQuery?: string;
 }
 
-export default function MessageBubble({ message, isOwn, showSenderName }: MessageBubbleProps) {
+export default function MessageBubble({ message, isOwn, showSenderName, searchQuery }: MessageBubbleProps) {
     const { actualMode } = useThemeMode();
     const isDark = actualMode === 'dark';
 
@@ -94,7 +95,22 @@ export default function MessageBubble({ message, isOwn, showSenderName }: Messag
                     {/* Text */}
                     {message.content_text && (
                         <Typography variant="body1" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                            {message.is_deleted ? <em style={{ opacity: 0.6 }}>Message deleted</em> : message.content_text}
+                            {message.is_deleted ? (
+                                <em style={{ opacity: 0.6 }}>Message deleted</em>
+                            ) : searchQuery && message.content_text.toLowerCase().includes(searchQuery.toLowerCase()) ? (
+                                // Highlight matches
+                                message.content_text.split(new RegExp(`(${searchQuery})`, 'gi')).map((part, i) =>
+                                    part.toLowerCase() === searchQuery.toLowerCase() ? (
+                                        <Box key={i} component="span" sx={{ bgcolor: 'rgba(255, 255, 0, 0.4)', color: 'black', fontWeight: 600 }}>
+                                            {part}
+                                        </Box>
+                                    ) : (
+                                        part
+                                    )
+                                )
+                            ) : (
+                                message.content_text
+                            )}
                         </Typography>
                     )}
 
