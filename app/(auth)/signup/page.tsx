@@ -192,7 +192,7 @@ export default function SignUpPage() {
 
     return (
         <LocalizationProvider dateAdapter={AdapterDateFns}>
-            <Box sx={{ minHeight: '100vh', bgcolor: colors.bg, display: 'flex', flexDirection: 'column' }}>
+            <Box sx={{ minHeight: '100dvh', bgcolor: colors.bg, display: 'flex', flexDirection: 'column' }}>
                 {/* Floating Navbar */}
                 <Box sx={{ p: 2 }}>
                     <Box

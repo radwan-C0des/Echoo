@@ -66,7 +66,7 @@ export default function MessageBubble({
                 </Typography>
             )}
 
-            <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, maxWidth: '70%' }}>
+            <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 1, maxWidth: { xs: '90%', sm: '80%', md: '70%' } }}>
                 {/* Avatar for received messages */}
                 {!isOwn && (
                     <Avatar

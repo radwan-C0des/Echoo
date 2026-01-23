@@ -34,7 +34,7 @@ export default function PrivacyPage() {
     const [profilePhoto, setProfilePhoto] = useState(true);
 
     return (
-        <Box sx={{ height: '100vh', display: 'flex', flexDirection: 'column', bgcolor: colors.bg }}>
+        <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column', bgcolor: colors.bg }}>
             <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 2, bgcolor: colors.cardBg, borderBottom: `1px solid ${colors.border}` }}>
                 <IconButton onClick={() => router.back()} sx={{ color: colors.text }}><ArrowBack /></IconButton>
                 <Typography variant="h6" fontWeight={600} sx={{ color: colors.text }}>Privacy</Typography>

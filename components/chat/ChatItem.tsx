@@ -135,6 +135,7 @@ export default function ChatItem({ chat, currentUserId, onClick }: ChatItemProps
                             color: hasUnread ? colors.textPrimary : colors.textSecondary,
                             fontWeight: hasUnread ? 500 : 400,
                             flexGrow: 1,
+                            minWidth: 0,
                         }}
                     >
                         {lastMessagePreview}

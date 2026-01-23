@@ -387,7 +387,7 @@ export default function ChatPage() {
     if (loading) return <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100vh', bgcolor: colors.bg }}><CircularProgress sx={{ color: '#00A884' }} /></Box>;
 
     return (
-        <Box sx={{ height: '100vh', display: 'flex', bgcolor: colors.bg }}>
+        <Box sx={{ height: '100dvh', display: 'flex', bgcolor: colors.bg }}>
             {/* CHAT AREA */}
             <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
                 {/* Header */}

@@ -84,7 +84,7 @@ export default function SettingsPage() {
     }
 
     return (
-        <Box sx={{ height: '100vh', display: 'flex', bgcolor: colors.bg }}>
+        <Box sx={{ height: '100dvh', display: 'flex', bgcolor: colors.bg }}>
             {/* MAIN CONTENT */}
             <Box sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
                 <Box sx={{ p: 2, display: 'flex', alignItems: 'center', gap: 2, bgcolor: colors.cardBg, borderBottom: `1px solid ${colors.border}` }}>
