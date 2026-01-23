@@ -135,7 +135,8 @@ export default function SignUpPage() {
                         full_name: formData.fullName,
                         gender: formData.gender,
                         date_of_birth: formData.dateOfBirth?.toISOString().split('T')[0],
-                    }
+                    },
+                    emailRedirectTo: `${window.location.origin}/auth/callback?next=/chats`,
                 },
             });
 

@@ -62,6 +62,7 @@ export default function ChatPage() {
     const [isSearching, setIsSearching] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const [confirmAction, setConfirmAction] = useState<{ type: 'block' | 'delete' | 'clear' | 'mute'; open: boolean }>({ type: 'delete', open: false });
+    const [replyingTo, setReplyingTo] = useState<MessageWithSender | null>(null);
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
     const isDark = actualMode === 'dark';
@@ -85,6 +86,22 @@ export default function ChatPage() {
     const avatarUrl = chat?.is_group ? chat.group_icon_url : otherUser?.profile_picture_url;
     const statusText = chat?.is_group ? `${participants.length} participants` : otherUser?.is_online ? 'Online' : '';
 
+    const markMessagesAsRead = useCallback(async (msgs: MessageWithSender[], userId: string) => {
+        const unreadMsgs = msgs.filter(m => m.sender_id !== userId && !m.status?.some(s => s.user_id === userId && s.is_read));
+        if (unreadMsgs.length > 0) {
+            const { error } = await supabase.from('message_status').upsert(
+                unreadMsgs.map(m => ({
+                    message_id: m.id,
+                    user_id: userId,
+                    is_read: true,
+                    read_at: new Date().toISOString()
+                })),
+                { onConflict: 'message_id,user_id' }
+            );
+            if (error) console.error('Error marking as read:', error);
+        }
+    }, [supabase]);
+
     const fetchChatData = useCallback(async () => {
         const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
@@ -94,12 +111,21 @@ export default function ChatPage() {
         if (chatData) setChat(chatData);
         const { data: participantsData } = await supabase.from('chat_participants').select('*, user:users(*)').eq('chat_id', chatId);
         if (participantsData) setParticipants(participantsData);
-        const { data: messagesData, error: mError } = await supabase.from('messages').select('*, sender:users(*)').eq('chat_id', chatId).order('created_at', { ascending: true });
+
+        const { data: messagesData, error: mError } = await supabase
+            .from('messages')
+            .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
+            .eq('chat_id', chatId)
+            .order('created_at', { ascending: true });
+
         if (mError) console.error('Error fetching messages:', mError);
-        if (messagesData) setMessages(messagesData);
+        if (messagesData) {
+            setMessages(messagesData);
+            markMessagesAsRead(messagesData, user.id);
+        }
         await supabase.from('chat_participants').update({ last_read_at: new Date().toISOString() }).eq('chat_id', chatId).eq('user_id', user.id);
         setLoading(false);
-    }, [chatId, supabase]);
+    }, [chatId, supabase, markMessagesAsRead]);
 
     useEffect(() => {
         fetchChatData();
@@ -107,25 +133,47 @@ export default function ChatPage() {
         // Subscribe to new messages
         const channel = supabase.channel(`chat-${chatId}`)
             .on('postgres_changes', {
-                event: 'INSERT',
+                event: '*',
                 schema: 'public',
                 table: 'messages',
                 filter: `chat_id=eq.${chatId}`
             }, async (payload) => {
-                // Fetch the sender info for the new message to display properly
-                const { data: newMessage, error } = await supabase
-                    .from('messages')
-                    .select('*, sender:users(*)')
-                    .eq('id', payload.new.id)
-                    .single();
+                if (payload.eventType === 'INSERT') {
+                    const { data: newMessage, error } = await supabase
+                        .from('messages')
+                        .select('*, sender:users(*), status:message_status(*), reply_to:messages(*)')
+                        .eq('id', payload.new.id)
+                        .single();
 
-                if (newMessage && !error) {
-                    setMessages((prev) => {
-                        // Avoid duplicates if the local insert already added it
-                        if (prev.some(m => m.id === newMessage.id)) return prev;
-                        return [...prev, newMessage];
-                    });
+                    if (newMessage && !error) {
+                        setMessages((prev) => {
+                            if (prev.some(m => m.id === newMessage.id)) return prev;
+                            return [...prev, newMessage];
+                        });
+                        if (currentUser) markMessagesAsRead([newMessage], currentUser.id);
+                    }
+                } else if (payload.eventType === 'UPDATE') {
+                    setMessages((prev) => prev.map(m => m.id === payload.new.id ? { ...m, ...payload.new } : m));
+                } else if (payload.eventType === 'DELETE') {
+                    setMessages((prev) => prev.filter(m => m.id !== payload.old.id));
                 }
+            })
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'message_status',
+            }, (payload) => {
+                const status = payload.new as { message_id: string };
+                setMessages((prev) => prev.map(m => {
+                    if (m.id === status.message_id) {
+                        const existingStatus = m.status || [];
+                        const updatedStatus = payload.eventType === 'INSERT' || payload.eventType === 'UPDATE'
+                            ? [...existingStatus.filter(s => s.user_id !== (payload.new as any).user_id), payload.new as any]
+                            : existingStatus.filter(s => s.id !== payload.old.id);
+                        return { ...m, status: updatedStatus };
+                    }
+                    return m;
+                }));
             })
             .on('postgres_changes', {
                 event: '*',
@@ -193,26 +241,38 @@ export default function ChatPage() {
             }
         }
 
-        const { error } = await supabase.from('messages').insert({
+        const { data: msgData, error } = await supabase.from('messages').insert({
             chat_id: chatId,
             sender_id: currentUser.id,
             content_text: text.trim() || null,
             message_type: messageType,
             file_url: fileUrl,
             file_name: fileName,
-            file_size: fileSize
-        });
+            file_size: fileSize,
+            reply_to_message_id: replyingTo?.id || null
+        }).select('*, sender:users(*), status:message_status(*), reply_to:messages(*)').single();
 
         if (error) {
-            console.error('Error sending message:', {
-                message: error.message,
-                code: error.code,
-                details: error.details,
-                hint: error.hint
-            });
+            console.error('Error sending message:', error);
         } else {
+            if (msgData) {
+                setMessages(prev => [...prev.filter(m => m.id !== msgData.id), msgData]);
+            }
             handleTyping(false);
-            lastTypingTimeRef.current = 0; // Reset throttle
+            lastTypingTimeRef.current = 0;
+            setReplyingTo(null);
+        }
+    };
+
+    const handleDeleteMessage = async (messageId: string, forEveryone: boolean) => {
+        if (!currentUser) return;
+        if (forEveryone) {
+            await supabase.from('messages').update({ is_deleted: true }).eq('id', messageId);
+        } else {
+            const msg = messages.find(m => m.id === messageId);
+            const deletedFor = [...new Set([...(msg?.deleted_for || []), currentUser.id])];
+            await supabase.from('messages').update({ deleted_for: deletedFor }).eq('id', messageId);
+            setMessages(prev => prev.filter(m => m.id !== messageId));
         }
     };
 
@@ -366,7 +426,14 @@ export default function ChatPage() {
                                             </Typography>
                                         </Box>
                                     )}
-                                    <MessageBubble message={msg} isOwn={msg.sender_id === currentUser?.id} showSenderName={chat?.is_group && msg.sender_id !== currentUser?.id} searchQuery={searchQuery} />
+                                    <MessageBubble
+                                        message={msg}
+                                        isOwn={msg.sender_id === currentUser?.id}
+                                        showSenderName={chat?.is_group && msg.sender_id !== currentUser?.id}
+                                        searchQuery={searchQuery}
+                                        onReply={setReplyingTo}
+                                        onDelete={handleDeleteMessage}
+                                    />
                                 </Box>
                             );
                         })}
@@ -377,7 +444,12 @@ export default function ChatPage() {
                 {typingNames && <Box sx={{ px: 3, py: 0.5 }}><Typography variant="caption" sx={{ color: '#00A884', fontStyle: 'italic' }}>{typingNames} is typing...</Typography></Box>}
 
                 {/* Input */}
-                <MessageInput onSend={handleSendMessage} onTyping={handleTyping} />
+                <MessageInput
+                    onSend={handleSendMessage}
+                    onTyping={handleTyping}
+                    replyingTo={replyingTo}
+                    onCancelReply={() => setReplyingTo(null)}
+                />
             </Box>
 
             {/* Confirmation Dialog */}

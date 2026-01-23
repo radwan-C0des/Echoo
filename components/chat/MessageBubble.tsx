@@ -1,8 +1,9 @@
 'use client';
 
-import { Box, Typography, Avatar } from '@mui/material';
-import { DoneAll, Done } from '@mui/icons-material';
+import { Box, Typography, Avatar, Menu, MenuItem, ListItemIcon, Divider } from '@mui/material';
+import { DoneAll, Done, Reply, ContentCopy, Delete } from '@mui/icons-material';
 import { format } from 'date-fns';
+import { useState } from 'react';
 import type { MessageWithSender } from '@/types/database';
 import { useThemeMode } from '@/theme/ThemeRegistry';
 
@@ -11,17 +12,42 @@ interface MessageBubbleProps {
     isOwn: boolean;
     showSenderName?: boolean;
     searchQuery?: string;
+    onReply?: (message: MessageWithSender) => void;
+    onDelete?: (messageId: string, forEveryone: boolean) => void;
 }
 
-export default function MessageBubble({ message, isOwn, showSenderName, searchQuery }: MessageBubbleProps) {
+export default function MessageBubble({
+    message,
+    isOwn,
+    showSenderName,
+    searchQuery,
+    onReply,
+    onDelete
+}: MessageBubbleProps) {
     const { actualMode } = useThemeMode();
+    const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null);
     const isDark = actualMode === 'dark';
 
     const getStatusIcon = () => {
         if (!isOwn) return null;
-        const allRead = message.status?.every((s) => s.is_read);
-        if (allRead) return <DoneAll sx={{ fontSize: 14, color: '#53bdeb' }} />;
-        return <DoneAll sx={{ fontSize: 14, color: '#999' }} />;
+        const status = message.status || [];
+        const readByOthers = status.some(s => s.user_id !== message.sender_id && s.is_read);
+        if (readByOthers) return <DoneAll sx={{ fontSize: 14, color: '#53bdeb' }} />;
+        const deliveredToOthers = status.some(s => s.user_id !== message.sender_id && s.is_delivered);
+        if (deliveredToOthers) return <DoneAll sx={{ fontSize: 14, color: '#999' }} />;
+        return <Done sx={{ fontSize: 14, color: '#999' }} />;
+    };
+
+    const handleContextMenu = (event: React.MouseEvent<HTMLElement>) => {
+        event.preventDefault();
+        setMenuAnchor(event.currentTarget);
+    };
+
+    const handleCopy = () => {
+        if (message.content_text) {
+            navigator.clipboard.writeText(message.content_text);
+        }
+        setMenuAnchor(null);
     };
 
     return (
@@ -60,8 +86,32 @@ export default function MessageBubble({ message, isOwn, showSenderName, searchQu
                         py: 1,
                         boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
                         position: 'relative',
+                        cursor: 'pointer',
                     }}
+                    onContextMenu={handleContextMenu}
                 >
+                    {/* Reply UI */}
+                    {message.reply_to && (
+                        <Box
+                            sx={{
+                                mb: 1,
+                                p: 1,
+                                bgcolor: isOwn ? 'rgba(0,0,0,0.1)' : (isDark ? 'rgba(255,255,255,0.05)' : '#f0f2f5'),
+                                borderLeft: '4px solid',
+                                borderColor: isOwn ? 'white' : 'primary.main',
+                                borderRadius: '4px 8px 8px 4px',
+                                opacity: 0.9,
+                            }}
+                        >
+                            <Typography variant="caption" fontWeight={600} sx={{ display: 'block', color: isOwn ? 'white' : 'primary.main' }}>
+                                {message.reply_to.sender_id === message.sender_id ? 'You' : 'Others'}
+                            </Typography>
+                            <Typography variant="caption" noWrap sx={{ display: 'block', color: 'inherit', opacity: 0.8 }}>
+                                {message.reply_to.content_text || (message.reply_to.message_type === 'image' ? '📷 Photo' : '📎 File')}
+                            </Typography>
+                        </Box>
+                    )}
+
                     {/* Image */}
                     {message.message_type === 'image' && message.file_url && (
                         <Box
@@ -144,6 +194,38 @@ export default function MessageBubble({ message, isOwn, showSenderName, searchQu
                     </Avatar>
                 )}
             </Box>
+
+            {/* Context Menu */}
+            <Menu
+                anchorEl={menuAnchor}
+                open={Boolean(menuAnchor)}
+                onClose={() => setMenuAnchor(null)}
+                anchorOrigin={{ vertical: 'bottom', horizontal: isOwn ? 'right' : 'left' }}
+            >
+                {!message.is_deleted && (
+                    <MenuItem onClick={() => { onReply?.(message); setMenuAnchor(null); }}>
+                        <ListItemIcon><Reply fontSize="small" /></ListItemIcon>
+                        Reply
+                    </MenuItem>
+                )}
+                {message.content_text && !message.is_deleted && (
+                    <MenuItem onClick={handleCopy}>
+                        <ListItemIcon><ContentCopy fontSize="small" /></ListItemIcon>
+                        Copy
+                    </MenuItem>
+                )}
+                <Divider />
+                <MenuItem onClick={() => { onDelete?.(message.id, false); setMenuAnchor(null); }}>
+                    <ListItemIcon><Delete fontSize="small" /></ListItemIcon>
+                    Delete for Me
+                </MenuItem>
+                {isOwn && !message.is_deleted && (
+                    <MenuItem onClick={() => { onDelete?.(message.id, true); setMenuAnchor(null); }} sx={{ color: 'error.main' }}>
+                        <ListItemIcon><Delete fontSize="small" color="error" /></ListItemIcon>
+                        Delete for Everyone
+                    </MenuItem>
+                )}
+            </Menu>
         </Box>
     );
 }

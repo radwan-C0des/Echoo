@@ -6,6 +6,7 @@ import {
     TextField,
     IconButton,
     InputAdornment,
+    Typography,
 } from '@mui/material';
 import {
     Send,
@@ -16,24 +17,27 @@ import {
 } from '@mui/icons-material';
 import EmojiPicker, { EmojiClickData, Theme } from 'emoji-picker-react';
 import { useThemeMode } from '@/theme/ThemeRegistry';
+import type { MessageWithSender } from '@/types/database';
+import { Popover } from '@mui/material';
 
 interface MessageInputProps {
     onSend: (text: string, file?: File) => void;
     onTyping: (isTyping: boolean) => void;
+    replyingTo?: MessageWithSender | null;
+    onCancelReply?: () => void;
 }
 
-export default function MessageInput({ onSend, onTyping }: MessageInputProps) {
+export default function MessageInput({ onSend, onTyping, replyingTo, onCancelReply }: MessageInputProps) {
     const { actualMode } = useThemeMode();
     const isDark = actualMode === 'dark';
 
     const [message, setMessage] = useState('');
     const [attachment, setAttachment] = useState<File | null>(null);
     const [attachmentPreview, setAttachmentPreview] = useState<string | null>(null);
-    const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+    const [emojiAnchor, setEmojiAnchor] = useState<HTMLElement | null>(null);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-    const emojiPickerRef = useRef<HTMLDivElement>(null);
 
     // Close picker when clicking outside
     // (Simplified for now, can add click-outside hook if needed or use Popover)
@@ -94,7 +98,7 @@ export default function MessageInput({ onSend, onTyping }: MessageInputProps) {
         onSend(message.trim(), attachment || undefined);
         setMessage('');
         removeAttachment();
-        setShowEmojiPicker(false);
+        setEmojiAnchor(null);
         onTyping(false);
 
         if (typingTimeoutRef.current) {
@@ -106,31 +110,54 @@ export default function MessageInput({ onSend, onTyping }: MessageInputProps) {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             handleSend();
+        } else if (e.key === 'Escape' && replyingTo) {
+            onCancelReply?.();
         }
     };
 
     return (
         <Box sx={{ bgcolor: 'background.paper', borderTop: 1, borderColor: 'divider', position: 'relative' }}>
-            {/* Emoji Picker Pop-up */}
-            {showEmojiPicker && (
+            <Popover
+                open={Boolean(emojiAnchor)}
+                anchorEl={emojiAnchor}
+                onClose={() => setEmojiAnchor(null)}
+                anchorOrigin={{ vertical: 'top', horizontal: 'left' }}
+                transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+            >
+                <EmojiPicker
+                    theme={isDark ? Theme.DARK : Theme.LIGHT}
+                    onEmojiClick={onEmojiClick}
+                    width={320}
+                    height={400}
+                />
+            </Popover>
+
+            {/* Reply Preview */}
+            {replyingTo && (
                 <Box
-                    ref={emojiPickerRef}
                     sx={{
-                        position: 'absolute',
-                        bottom: '100%',
-                        left: 0,
-                        zIndex: 10,
+                        p: 1.5,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 2,
+                        bgcolor: 'action.hover',
+                        borderLeft: '4px solid',
+                        borderColor: 'primary.main',
                         m: 1,
-                        boxShadow: 3,
-                        borderRadius: 2,
+                        borderRadius: 1,
                     }}
                 >
-                    <EmojiPicker
-                        theme={isDark ? Theme.DARK : Theme.LIGHT}
-                        onEmojiClick={onEmojiClick}
-                        width={300}
-                        height={400}
-                    />
+                    <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                        <Typography variant="caption" fontWeight={600} color="primary" sx={{ display: 'block' }}>
+                            Replying to {replyingTo.sender?.full_name || 'User'}
+                        </Typography>
+                        <Typography variant="body2" noWrap sx={{ color: 'text.secondary', fontSize: 13 }}>
+                            {replyingTo.content_text || (replyingTo.message_type === 'image' ? '📷 Photo' : '📎 File')}
+                        </Typography>
+                    </Box>
+                    <IconButton size="small" onClick={onCancelReply}>
+                        <Close fontSize="small" />
+                    </IconButton>
                 </Box>
             )}
 
@@ -179,8 +206,8 @@ export default function MessageInput({ onSend, onTyping }: MessageInputProps) {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, p: 1 }}>
                 {/* Emoji Button */}
                 <IconButton
-                    color={showEmojiPicker ? "primary" : "default"}
-                    onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                    color={Boolean(emojiAnchor) ? "primary" : "default"}
+                    onClick={(e) => setEmojiAnchor(e.currentTarget)}
                 >
                     <EmojiEmotions />
                 </IconButton>
