@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     Box,
@@ -37,7 +37,7 @@ import { useThemeMode } from '@/theme/ThemeRegistry';
 
 export default function SettingsPage() {
     const router = useRouter();
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
     const { actualMode, setMode } = useThemeMode();
 
     const [user, setUser] = useState<User | null>(null);

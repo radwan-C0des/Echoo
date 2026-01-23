@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { Box, CircularProgress } from '@mui/material';
 import { createClient } from '@/lib/supabase/client';
@@ -11,7 +11,7 @@ import { LayoutProvider } from '@/context/LayoutContext';
 
 export default function MainLayout({ children }: { children: React.ReactNode }) {
     const router = useRouter();
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
     const [loading, setLoading] = useState(true);
     const [user, setUser] = useState<User | null>(null);
 

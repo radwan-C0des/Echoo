@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import {
     Box,
@@ -33,7 +33,7 @@ export default function ProfilePage() {
     const router = useRouter();
     const params = useParams();
     const profileId = params.id as string;
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
     const { actualMode, setMode } = useThemeMode();
 
     const [user, setUser] = useState<User | null>(null);

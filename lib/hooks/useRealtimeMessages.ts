@@ -60,11 +60,12 @@ export function useRealtimeMessages({
 
                     if (error) {
                         console.error('Error fetching new message:', error);
+                        // Fallback: If detail fetch fails, use basic payload data
+                        callbacksRef.current.onNewMessage(payload.new as MessageWithSender);
                         return;
                     }
 
                     if (newMessage) {
-                        console.log('New message fetched and calling onNewMessage:', newMessage);
                         callbacksRef.current.onNewMessage(newMessage as MessageWithSender);
                     }
                 } catch (e) {
@@ -118,7 +119,7 @@ export function useRealtimeMessages({
             (payload) => {
                 console.log('message_status event received:', payload);
                 const messageId = (payload.new as Record<string, unknown>)?.message_id || (payload.old as Record<string, unknown>)?.message_id;
-                if (messageId) {
+                if (messageId && payload.new) {
                     callbacksRef.current.onStatusUpdate(messageId as string, payload.new as Record<string, unknown>);
                 }
             }

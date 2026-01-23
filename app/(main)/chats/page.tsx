@@ -92,22 +92,16 @@ export default function ChatsPage() {
         setLoading(false);
     }, [supabase]);
 
+    // Use the new optimized real-time hook
+    useRealtimeChatList({
+        supabase,
+        currentUserId: currentUser?.id,
+        onChatUpdate: fetchChats
+    });
+
     useEffect(() => {
         fetchChats();
-
-        // Use the new optimized real-time hook
-        const unsubscribe = useRealtimeChatList({
-            supabase,
-            currentUserId: currentUser?.id,
-            onChatUpdate: fetchChats
-        });
-
-        return () => {
-            if (typeof unsubscribe === 'object') {
-                // cleanup
-            }
-        };
-    }, [fetchChats, supabase, currentUser?.id]);
+    }, [fetchChats]);
 
     useEffect(() => {
         let filtered = [...chats];

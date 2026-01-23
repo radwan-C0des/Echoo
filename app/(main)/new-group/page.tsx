@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     Box,
@@ -24,7 +24,7 @@ import type { User } from '@/types/database';
 
 export default function NewGroupPage() {
     const router = useRouter();
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
 
     const [step, setStep] = useState(0);
     const [users, setUsers] = useState<User[]>([]);

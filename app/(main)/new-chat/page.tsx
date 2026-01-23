@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
     Box,
@@ -21,7 +21,7 @@ import { useThemeMode } from '@/theme/ThemeRegistry';
 
 export default function NewChatPage() {
     const router = useRouter();
-    const supabase = createClient();
+    const supabase = useMemo(() => createClient(), []);
     const { actualMode } = useThemeMode();
     const isDark = actualMode === 'dark';
 
@@ -122,7 +122,38 @@ export default function NewChatPage() {
                 return;
             }
 
-            // If RPC doesn't exist or returns nothing, create new
+            // Fallback: If RPC fails or returns no match, try manual lookup via chat_participants
+            if (lookupError) {
+                console.warn('RPC lookup failed, trying manual fallback:', lookupError);
+                const { data: myChats } = await supabase.from('chat_participants').select('chat_id').eq('user_id', currentUser.id);
+                const chatIds = myChats?.map(c => c.chat_id) || [];
+
+                if (chatIds.length > 0) {
+                    const { data: commonChats } = await supabase
+                        .from('chat_participants')
+                        .select('chat_id')
+                        .eq('user_id', otherUser.id)
+                        .in('chat_id', chatIds);
+
+                    if (commonChats && commonChats.length > 0) {
+                        // Find the first 1:1 chat from these common chats
+                        const { data: directChat } = await supabase
+                            .from('chats')
+                            .select('id')
+                            .eq('is_group', false)
+                            .in('id', commonChats.map(c => c.chat_id))
+                            .limit(1)
+                            .single();
+
+                        if (directChat) {
+                            router.push(`/chats/${directChat.id}`);
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // If no existing chat found, create new
             const { data: newChat, error: chatError } = await supabase
                 .from('chats')
                 .insert({
