@@ -136,7 +136,7 @@ export default function SignUpPage() {
                         gender: formData.gender,
                         date_of_birth: formData.dateOfBirth?.toISOString().split('T')[0],
                     },
-                    emailRedirectTo: `${window.location.origin}/auth/callback?next=/chats`,
+                    emailRedirectTo: `${window.location.origin}/auth/callback`,
                 },
             });
 
