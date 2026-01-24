@@ -17,11 +17,13 @@ export async function createClient() {
                         cookiesToSet.forEach(({ name, value, options }) =>
                             cookieStore.set(name, value, options)
                         );
-                    } catch {
-                        // The `setAll` method was called from a Server Component.
-                        // This can be ignored if you have middleware refreshing sessions.
+                    } catch (error) {
+                        // This can be ignored if you have middleware refreshing sessions
+                        // or if called from a Server Component where setting is restricted
+                        console.debug('Cookie set error (non-critical):', error);
                     }
                 },
+
             },
         }
     );
