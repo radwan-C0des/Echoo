@@ -6,15 +6,16 @@ export async function GET(request: Request) {
         const { searchParams, origin } = new URL(request.url);
         const code = searchParams.get('code');
         // if "next" is in param, use it as the redirect URL
-        const next = searchParams.get('next') ?? '/chats';
+        const next = searchParams.get('next') ?? '/verified';
 
         if (code) {
             const supabase = await createClient();
             const { error } = await supabase.auth.exchangeCodeForSession(code);
             if (!error) {
                 // Ensure we redirect to an absolute URL
-                return NextResponse.redirect(new URL(next, origin).toString());
+                return NextResponse.redirect(new URL('/verified', origin).toString());
             }
+
             console.error('Auth callback exchange error:', error);
             return NextResponse.redirect(new URL(`/signin?error=${encodeURIComponent(error.message)}`, origin).toString());
         }
