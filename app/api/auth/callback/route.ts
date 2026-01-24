@@ -26,5 +26,3 @@ export async function GET(request: Request) {
         return new Response('Authentication failed. Please try signing in again.', { status: 500 });
     }
 }
-
-
